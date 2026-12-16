@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102444">
+  <title>DrylInventory Barcode Scanner</title>
+  <style>
+    :root{color-scheme:light;--navy:#102444;--blue:#145da0;--bg:#f3f6fa;--text:#172334;--muted:#65758b;--line:#d9e1eb}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);font-family:Arial,sans-serif;color:var(--text)}
+    header{background:var(--navy);color:white;padding:16px;display:flex;align-items:center;gap:12px}
+    header strong{font-size:17px}header small{display:block;color:#c3d2e5;margin-top:4px;font-size:12px}
+    main{max-width:620px;margin:18px auto;padding:0 14px 30px}.card{background:white;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 2px 8px #162b4410}
+    h2{font-size:18px;margin:0 0 8px}.muted{color:var(--muted);font-size:13px;line-height:1.5}
+    button{border:0;border-radius:9px;padding:13px 16px;font-size:15px;font-weight:700;cursor:pointer;min-height:46px}
+    button:disabled{opacity:.55;cursor:not-allowed}.primary{background:var(--blue);color:white}.secondary{background:#e8eef6;color:var(--navy)}
+    .actions{display:flex;gap:9px;flex-wrap:wrap}.actions button{flex:1;min-width:130px}
+    #reader{width:100%;min-height:230px;overflow:hidden;border-radius:10px;background:#101827}
+    #status{padding:10px 12px;border-radius:9px;background:#eef4fb;color:#294666;font-size:13px;line-height:1.5;margin-top:12px;overflow-wrap:anywhere}
+    #status.error{background:#fff0ef;color:#9b3029}#result{font-size:20px;font-weight:700;word-break:break-all;letter-spacing:.4px}
+    .hidden{display:none!important}.privacy{font-size:12px;color:var(--muted);line-height:1.5}
+    @media(max-width:480px){main{margin:10px auto;padding:0 10px}.card{padding:13px}header{padding:13px}}
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+</head>
+<body>
+<header><div style="font-size:24px">▦</div><div><strong>DRYLINVENTORY</strong><small>Barcode Scanner</small></div></header>
+<main>
+  <section class="card">
+    <h2>Scan Barcode Barang</h2>
+    <p class="muted">Tekan Mulai Kamera, izinkan akses kamera, lalu arahkan kamera belakang ke barcode barang.</p>
+    <div id="reader"></div>
+    <div id="status" role="status">Siap. Tekan tombol Mulai Kamera untuk mengaktifkan kamera.</div>
+    <div class="actions" style="margin-top:12px">
+      <button id="startButton" class="primary" type="button">Mulai Kamera</button>
+      <button id="stopButton" class="secondary" type="button" disabled>Hentikan Kamera</button>
+    </div>
+  </section>
+  <section id="resultCard" class="card hidden">
+    <h2>Barcode Terbaca</h2>
+    <p id="result"></p>
+    <p class="muted">Hasil telah dikirim kembali ke DrylInventory.</p>
+    <button id="copyButton" class="secondary" type="button">Salin Barcode</button>
+  </section>
+  <section class="card">
+    <p class="privacy">Privasi: pemindaian berlangsung langsung di browser pada perangkat ini. Halaman ini hanya mengirimkan teks barcode yang terbaca ke jendela DrylInventory yang membukanya. Gambar kamera tidak diunggah ke server scanner.</p>
+    <button id="closeButton" class="secondary" type="button" style="width:100%">Tutup Scanner</button>
+  </section>
+</main>
+<script>
+(() => {
+  'use strict';
+  const params = new URLSearchParams(location.search);
+  const nonce = params.get('nonce') || '';
+  const parentOrigin = params.get('parentOrigin') || '';
+  const statusEl = document.getElementById('status');
+  const startButton = document.getElementById('startButton');
+  const stopButton = document.getElementById('stopButton');
+  const closeButton = document.getElementById('closeButton');
+  const resultCard = document.getElementById('resultCard');
+  const resultEl = document.getElementById('result');
+  const copyButton = document.getElementById('copyButton');
+  let scanner = null;
+  let scanning = false;
+  let sent = false;
+  let lastBarcode = '';
+
+  function validParentOrigin(value) {
+    try {
+      const u = new URL(value);
+      const host = u.hostname.toLowerCase();
+      return u.protocol === 'https:' && (
+        host === 'script.google.com' ||
+        host === 'script.googleusercontent.com' ||
+        host.endsWith('.script.googleusercontent.com')
+      );
+    } catch (e) { return false; }
+  }
+  const parentAllowed = validParentOrigin(parentOrigin) && !!window.opener && !!nonce;
+
+  function setStatus(text, isError=false) {
+    statusEl.textContent = text;
+    statusEl.classList.toggle('error', isError);
+  }
+  function postToApp(type, extra={}) {
+    if (!parentAllowed || !window.opener) return false;
+    window.opener.postMessage({ type, nonce, ...extra }, parentOrigin);
+    return true;
+  }
+  function stopCamera() {
+    if (!scanner || !scanning) return Promise.resolve();
+    scanning = false;
+    stopButton.disabled = true;
+    startButton.disabled = false;
+    return scanner.stop().catch(()=>{});
+  }
+  async function startCamera() {
+    if (scanning || sent) return;
+    if (!parentAllowed) {
+      setStatus('Jendela ini tidak dibuka dari DrylInventory atau alamat aplikasi tidak valid. Tutup dan tekan Scan kembali dari aplikasi.', true);
+      postToApp('DRYL_SCANNER_ERROR', {message:'Koneksi kembali ke DrylInventory tidak valid.'});
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      const m='Browser tidak menyediakan akses kamera. Buka halaman scanner menggunakan Chrome atau browser modern melalui HTTPS.';
+      setStatus(m,true);postToApp('DRYL_SCANNER_ERROR',{message:m});return;
+    }
+    if (typeof Html5Qrcode === 'undefined') {
+      const m='Modul scanner belum selesai dimuat. Periksa koneksi internet lalu muat ulang halaman ini.';
+      setStatus(m,true);postToApp('DRYL_SCANNER_ERROR',{message:m});return;
+    }
+    startButton.disabled = true;
+    setStatus('Meminta izin kamera...');
+    try {
+      scanner = scanner || new Html5Qrcode('reader');
+      await scanner.start(
+        { facingMode: 'environment' },
+        { fps: 12, qrbox: (w,h) => { const boxW=Math.min(360,Math.floor(w*0.88)); return {width:boxW,height:Math.max(100,Math.floor(boxW*0.48))}; }, aspectRatio: 1.6 },
+        async decodedText => {
+          if (sent) return;
+          sent = true;
+          lastBarcode = String(decodedText || '').trim();
+          await stopCamera();
+          resultEl.textContent = lastBarcode;
+          resultCard.classList.remove('hidden');
+          setStatus('Barcode berhasil dibaca. Mengirim hasil ke DrylInventory...');
+          const ok = postToApp('DRYL_BARCODE_RESULT', { barcode: lastBarcode });
+          if (!ok) { setStatus('Barcode terbaca, tetapi jendela DrylInventory tidak dapat dihubungi. Salin barcode secara manual.', true); return; }
+          setStatus('Berhasil. Barcode telah dikirim ke DrylInventory. Jendela scanner akan ditutup.');
+          setTimeout(() => window.close(), 700);
+        },
+        () => {}
+      );
+      scanning = true;
+      stopButton.disabled = false;
+      setStatus('Kamera aktif. Arahkan barcode ke dalam kotak pemindaian.');
+    } catch (err) {
+      startButton.disabled = false;
+      const message = err && err.message ? err.message : String(err);
+      let help = message;
+      if (/permission|denied|notallowed/i.test(message)) help = 'Izin kamera ditolak. Izinkan kamera untuk situs scanner ini pada pengaturan browser, lalu coba lagi.';
+      else if (/notfound|no camera/i.test(message)) help = 'Kamera tidak ditemukan pada perangkat ini.';
+      else if (/notreadable|could not start/i.test(message)) help = 'Kamera sedang digunakan aplikasi lain. Tutup aplikasi kamera lain lalu coba lagi.';
+      setStatus(help, true);
+      postToApp('DRYL_SCANNER_ERROR', {message:help});
+    }
+  }
+  startButton.addEventListener('click', startCamera);
+  stopButton.addEventListener('click', async () => { await stopCamera(); setStatus('Kamera dihentikan. Tekan Mulai Kamera untuk mencoba lagi.'); });
+  closeButton.addEventListener('click', async () => { await stopCamera(); postToApp('DRYL_SCANNER_CANCEL'); window.close(); });
+  copyButton.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(lastBarcode); setStatus('Barcode berhasil disalin.'); }
+    catch(e) { setStatus('Tidak dapat menyalin otomatis. Pilih nomor barcode lalu salin secara manual.',true); }
+  });
+  if (!parentAllowed) setStatus('Buka scanner melalui tombol Scan di DrylInventory. Jangan membuka URL scanner secara langsung.', true);
+  window.addEventListener('beforeunload', () => { try { if(scanner && scanning) scanner.stop(); } catch(e) {} });
+})();
+</script>
+</body>
+</html>

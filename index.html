@@ -76,16 +76,26 @@
       );
     } catch (e) { return false; }
   }
-  const parentAllowed = validParentOrigin(parentOrigin) && !!window.opener && !!nonce;
+  // Scanner may open as a popup or embedded child. Mobile browsers can expose
+  // window.opener differently, so accept either opener or parent, but keep origin
+  // validation and nonce protection.
+  const appWindow = (window.opener && !window.opener.closed)
+    ? window.opener
+    : (window.parent !== window ? window.parent : null);
+  const parentAllowed = validParentOrigin(parentOrigin) && !!appWindow && !!nonce;
 
   function setStatus(text, isError=false) {
     statusEl.textContent = text;
     statusEl.classList.toggle('error', isError);
   }
   function postToApp(type, extra={}) {
-    if (!parentAllowed || !window.opener) return false;
-    window.opener.postMessage({ type, nonce, ...extra }, parentOrigin);
-    return true;
+    if (!parentAllowed || !appWindow) return false;
+    try {
+      appWindow.postMessage({ type, nonce, ...extra }, parentOrigin);
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
   function stopCamera() {
     if (!scanner || !scanning) return Promise.resolve();
@@ -97,7 +107,7 @@
   async function startCamera() {
     if (scanning || sent) return;
     if (!parentAllowed) {
-      setStatus('Jendela ini tidak dibuka dari DrylInventory atau alamat aplikasi tidak valid. Tutup dan tekan Scan kembali dari aplikasi.', true);
+      setStatus('Koneksi ke DMS Inventory tidak terdeteksi. Tutup scanner lalu buka kembali dari tombol Scan di aplikasi.', true);
       postToApp('DRYL_SCANNER_ERROR', {message:'Koneksi kembali ke DrylInventory tidak valid.'});
       return;
     }
@@ -113,10 +123,10 @@
     setStatus('Meminta izin kamera...');
     try {
       scanner = scanner || new Html5Qrcode('reader');
-      await scanner.start(
-        { facingMode: 'environment' },
-        { fps: 12, qrbox: (w,h) => { const boxW=Math.min(360,Math.floor(w*0.88)); return {width:boxW,height:Math.max(100,Math.floor(boxW*0.48))}; }, aspectRatio: 1.6 },
-        async decodedText => {
+      const cameraConfig = { facingMode: 'environment' };
+      const scanConfig = { fps: 12, qrbox: (w,h) => { const boxW=Math.min(360,Math.floor(w*0.88)); return {width:boxW,height:Math.max(100,Math.floor(boxW*0.48))}; }, aspectRatio: 1.6 };
+      try {
+        await scanner.start(cameraConfig, scanConfig, async decodedText => {
           if (sent) return;
           sent = true;
           lastBarcode = String(decodedText || '').trim();
@@ -130,7 +140,26 @@
           setTimeout(() => window.close(), 700);
         },
         () => {}
-      );
+        );
+      } catch (cameraErr) {
+        // Fallback for browsers/devices that reject facingMode constraints.
+        const cameras = await Html5Qrcode.getCameras();
+        if (!cameras || !cameras.length) throw cameraErr;
+        const backCamera = cameras.find(c => /back|rear|environment|belakang/i.test(c.label)) || cameras[cameras.length - 1];
+        await scanner.start(backCamera.id, scanConfig, async decodedText => {
+          if (sent) return;
+          sent = true;
+          lastBarcode = String(decodedText || '').trim();
+          await stopCamera();
+          resultEl.textContent = lastBarcode;
+          resultCard.classList.remove('hidden');
+          setStatus('Barcode berhasil dibaca. Mengirim hasil ke DrylInventory...');
+          const ok = postToApp('DRYL_BARCODE_RESULT', { barcode: lastBarcode });
+          if (!ok) { setStatus('Barcode terbaca, tetapi aplikasi DMS tidak dapat dihubungi. Salin barcode secara manual.', true); return; }
+          setStatus('Berhasil. Barcode telah dikirim ke DMS Inventory.');
+          setTimeout(() => window.close(), 700);
+        }, () => {});
+      }
       scanning = true;
       stopButton.disabled = false;
       setStatus('Kamera aktif. Arahkan barcode ke dalam kotak pemindaian.');
@@ -152,7 +181,7 @@
     try { await navigator.clipboard.writeText(lastBarcode); setStatus('Barcode berhasil disalin.'); }
     catch(e) { setStatus('Tidak dapat menyalin otomatis. Pilih nomor barcode lalu salin secara manual.',true); }
   });
-  if (!parentAllowed) setStatus('Buka scanner melalui tombol Scan di DrylInventory. Jangan membuka URL scanner secara langsung.', true);
+  if (!parentAllowed) setStatus('Scanner harus dibuka melalui tombol Scan di aplikasi DMS Inventory agar hasil barcode dapat dikirim kembali.', true);
   window.addEventListener('beforeunload', () => { try { if(scanner && scanning) scanner.stop(); } catch(e) {} });
 })();
 </script>

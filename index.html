@@ -106,10 +106,10 @@
   }
   async function startCamera() {
     if (scanning || sent) return;
+    // Jangan blokir kamera hanya karena browser Android kehilangan window.opener.
+    // Barcode tetap bisa dibaca dan ditampilkan agar dapat disalin manual.
     if (!parentAllowed) {
-      setStatus('Koneksi ke DMS Inventory tidak terdeteksi. Tutup scanner lalu buka kembali dari tombol Scan di aplikasi.', true);
-      postToApp('DRYL_SCANNER_ERROR', {message:'Koneksi kembali ke DrylInventory tidak valid.'});
-      return;
+      setStatus('Koneksi balik ke DMS belum terdeteksi. Kamera tetap akan dibuka; jika hasil tidak terkirim otomatis, barcode bisa disalin manual.', true);
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       const m='Browser tidak menyediakan akses kamera. Buka halaman scanner menggunakan Chrome atau browser modern melalui HTTPS.';
@@ -135,7 +135,10 @@
           resultCard.classList.remove('hidden');
           setStatus('Barcode berhasil dibaca. Mengirim hasil ke DrylInventory...');
           const ok = postToApp('DRYL_BARCODE_RESULT', { barcode: lastBarcode });
-          if (!ok) { setStatus('Barcode terbaca, tetapi jendela DrylInventory tidak dapat dihubungi. Salin barcode secara manual.', true); return; }
+          if (!ok) {
+            setStatus('Barcode terbaca: ' + lastBarcode + '. Hasil tidak terkirim otomatis karena koneksi jendela terputus. Tekan Salin Barcode, lalu tempelkan ke aplikasi.', true);
+            return;
+          }
           setStatus('Berhasil. Barcode telah dikirim ke DrylInventory. Jendela scanner akan ditutup.');
           setTimeout(() => window.close(), 700);
         },

@@ -89,7 +89,7 @@
     statusEl.classList.toggle('error', isError);
   }
   function postToApp(type, extra={}) {
-    if (!parentAllowed || !appWindow) return false;
+    if (!appWindow || !validParentOrigin(parentOrigin) || !nonce) return false;
     try {
       appWindow.postMessage({ type, nonce, ...extra }, parentOrigin);
       return true;
@@ -155,7 +155,10 @@
           resultCard.classList.remove('hidden');
           setStatus('Barcode berhasil dibaca. Mengirim hasil ke DrylInventory...');
           const ok = postToApp('DRYL_BARCODE_RESULT', { barcode: lastBarcode });
-          if (!ok) { setStatus('Barcode terbaca, tetapi aplikasi DMS tidak dapat dihubungi. Salin barcode secara manual.', true); return; }
+          if (!ok) {
+            setStatus('Barcode terbaca: ' + lastBarcode + '. Koneksi balik ke DMS gagal; gunakan tombol Salin Barcode untuk memasukkan secara manual.', true);
+            return;
+          }
           setStatus('Berhasil. Barcode telah dikirim ke DMS Inventory.');
           setTimeout(() => window.close(), 700);
         }, () => {});
@@ -175,7 +178,7 @@
     }
   }
   startButton.addEventListener('click', startCamera);
-  stopButton.addEventListener('click', async () => { await stopCamera(); setStatus('Kamera dihentikan. Tekan Mulai Kamera untuk mencoba lagi.'); });
+  stopButton.addEventListener('click', async () => { await stopCamera(); sent=false; setStatus('Kamera dihentikan. Tekan Mulai Kamera untuk mencoba lagi.'); });
   closeButton.addEventListener('click', async () => { await stopCamera(); postToApp('DRYL_SCANNER_CANCEL'); window.close(); });
   copyButton.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(lastBarcode); setStatus('Barcode berhasil disalin.'); }

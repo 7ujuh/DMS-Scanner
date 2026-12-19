@@ -106,10 +106,10 @@
   }
   async function startCamera() {
     if (scanning || sent) return;
-    // Jangan blokir kamera hanya karena browser Android kehilangan window.opener.
-    // Barcode tetap bisa dibaca dan ditampilkan agar dapat disalin manual.
     if (!parentAllowed) {
-      setStatus('Koneksi balik ke DMS belum terdeteksi. Kamera tetap akan dibuka; jika hasil tidak terkirim otomatis, barcode bisa disalin manual.', true);
+      setStatus('Koneksi ke DMS Inventory tidak terdeteksi. Tutup scanner lalu buka kembali dari tombol Scan di aplikasi.', true);
+      postToApp('DRYL_SCANNER_ERROR', {message:'Koneksi kembali ke DrylInventory tidak valid.'});
+      return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       const m='Browser tidak menyediakan akses kamera. Buka halaman scanner menggunakan Chrome atau browser modern melalui HTTPS.';
@@ -135,10 +135,7 @@
           resultCard.classList.remove('hidden');
           setStatus('Barcode berhasil dibaca. Mengirim hasil ke DrylInventory...');
           const ok = postToApp('DRYL_BARCODE_RESULT', { barcode: lastBarcode });
-          if (!ok) {
-            setStatus('Barcode terbaca: ' + lastBarcode + '. Hasil tidak terkirim otomatis karena koneksi jendela terputus. Tekan Salin Barcode, lalu tempelkan ke aplikasi.', true);
-            return;
-          }
+          if (!ok) { setStatus('Barcode terbaca, tetapi jendela DrylInventory tidak dapat dihubungi. Salin barcode secara manual.', true); return; }
           setStatus('Berhasil. Barcode telah dikirim ke DrylInventory. Jendela scanner akan ditutup.');
           setTimeout(() => window.close(), 700);
         },
@@ -187,7 +184,12 @@
     try { await navigator.clipboard.writeText(lastBarcode); setStatus('Barcode berhasil disalin.'); }
     catch(e) { setStatus('Tidak dapat menyalin otomatis. Pilih nomor barcode lalu salin secara manual.',true); }
   });
-  if (!parentAllowed) setStatus('Scanner harus dibuka melalui tombol Scan di aplikasi DMS Inventory agar hasil barcode dapat dikirim kembali.', true);
+  if (!parentAllowed) setStatus('Koneksi ke aplikasi DMS tidak terbaca. Tutup halaman ini, kembali ke DMS Inventory, lalu tekan Scan lagi. Jangan buka URL scanner secara langsung.', true);
+  // Inform the app immediately when the scanner page is launched without a valid opener.
+  if (!parentAllowed) {
+    startButton.disabled = true;
+    copyButton.disabled = true;
+  }
   window.addEventListener('beforeunload', () => { try { if(scanner && scanning) scanner.stop(); } catch(e) {} });
 })();
 </script>

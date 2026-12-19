@@ -72,7 +72,8 @@
       return u.protocol === 'https:' && (
         host === 'script.google.com' ||
         host === 'script.googleusercontent.com' ||
-        host.endsWith('.script.googleusercontent.com')
+        host.endsWith('.script.googleusercontent.com') ||
+        host.endsWith('.googleusercontent.com')
       );
     } catch (e) { return false; }
   }
@@ -82,7 +83,8 @@
   const appWindow = (window.opener && !window.opener.closed)
     ? window.opener
     : (window.parent !== window ? window.parent : null);
-  const parentAllowed = validParentOrigin(parentOrigin) && !!appWindow && !!nonce;
+  let parentAllowed = validParentOrigin(parentOrigin) && !!appWindow && !!nonce;
+  let handshakeConfirmed = false;
 
   function setStatus(text, isError=false) {
     statusEl.textContent = text;
@@ -97,6 +99,24 @@
       return false;
     }
   }
+  // Two-way handshake confirms that the Apps Script page can receive messages.
+  window.addEventListener('message', event => {
+    if (event.source !== appWindow || event.origin !== parentOrigin) return;
+    const data = event.data || {};
+    if (data.type === 'DRYL_SCANNER_ACK' && data.nonce === nonce) {
+      handshakeConfirmed = true;
+      parentAllowed = true;
+      setStatus('Koneksi ke DMS Inventory berhasil. Tekan Mulai Kamera dan izinkan akses kamera.');
+      startButton.disabled = false;
+    }
+  });
+  if (parentAllowed) {
+    postToApp('DRYL_SCANNER_HELLO');
+    setStatus('Memeriksa koneksi ke DMS Inventory...');
+  } else {
+    startButton.disabled = true;
+    setStatus('Koneksi induk tidak ditemukan. Tutup halaman ini dan buka kembali melalui tombol Scan di DMS Inventory.', true);
+  }
   function stopCamera() {
     if (!scanner || !scanning) return Promise.resolve();
     scanning = false;
@@ -106,9 +126,9 @@
   }
   async function startCamera() {
     if (scanning || sent) return;
-    if (!parentAllowed) {
-      setStatus('Koneksi ke DMS Inventory tidak terdeteksi. Tutup scanner lalu buka kembali dari tombol Scan di aplikasi.', true);
-      postToApp('DRYL_SCANNER_ERROR', {message:'Koneksi kembali ke DrylInventory tidak valid.'});
+    if (!parentAllowed || !handshakeConfirmed) {
+      setStatus('Belum ada konfirmasi dari DMS Inventory. Tunggu sebentar; jika tetap gagal, tutup scanner dan tekan Scan kembali di aplikasi.', true);
+      postToApp('DRYL_SCANNER_ERROR', {message:'Handshake koneksi scanner belum dikonfirmasi.'});
       return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -184,12 +204,6 @@
     try { await navigator.clipboard.writeText(lastBarcode); setStatus('Barcode berhasil disalin.'); }
     catch(e) { setStatus('Tidak dapat menyalin otomatis. Pilih nomor barcode lalu salin secara manual.',true); }
   });
-  if (!parentAllowed) setStatus('Koneksi ke aplikasi DMS tidak terbaca. Tutup halaman ini, kembali ke DMS Inventory, lalu tekan Scan lagi. Jangan buka URL scanner secara langsung.', true);
-  // Inform the app immediately when the scanner page is launched without a valid opener.
-  if (!parentAllowed) {
-    startButton.disabled = true;
-    copyButton.disabled = true;
-  }
   window.addEventListener('beforeunload', () => { try { if(scanner && scanning) scanner.stop(); } catch(e) {} });
 })();
 </script>
